@@ -1,0 +1,132 @@
+services:
+  products-api:
+    image: ${DOCKER_REGISTRY-}productsapi
+    build:
+      context: .
+      dockerfile: Products.Api/Dockerfile
+    environment:
+      - OTEL_EXPORTER_OTLP_ENDPOINT=http://seq:5341/ingest/otlp/v1/traces
+      - OTEL_EXPORTER_OTLP_PROTOCOL=http/protobuf
+    ports:
+      - "5000:8080"
+      - "5001:8081"
+    restart: on-failure
+    depends_on:
+      postgres:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+      seq:
+        condition: service_healthy
+
+  postgres:
+    image: postgres:latest
+    container_name: PostgresSql
+    environment:
+      - POSTGRES_DB=debeziumdb
+      - POSTGRES_USER=postgres
+      - POSTGRES_PASSWORD=surajdemo
+      - PGDATA=/var/lib/postgresql/data/pgdata
+    volumes:
+      - ./.containers/postgres:/var/lib/postgresql/data
+    ports:
+      - "5435:5432"
+    command:
+      - "postgres"
+      - "-c"
+      - "wal_level=logical"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  rabbitmq:
+    image: rabbitmq:management
+    container_name: RabbitMq
+    hostname: rabbitmq
+    volumes:
+      - ./.containers/rabbitmq/data/:/var/lib/rabbitmq
+      - ./.containers/rabbitmq/log/:/var/log/rabbitmq
+    environment:
+      - RABBITMQ_DEFAULT_USER=guest
+      - RABBITMQ_DEFAULT_PASS=guest
+    ports:
+      - "15672:15672"
+      - "5672:5672"
+    healthcheck:
+      test: rabbitmq-diagnostics -q ping
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  seq:
+    image: datalust/seq:latest
+    container_name: Seq
+    volumes:
+      - ./.containers/seq/data:/data
+    environment:
+      - ACCEPT_EULA=Y
+      - SEQ_FIRSTRUN_ADMINPASSWORD=admin
+    ports:
+      - "5341:5341"
+      - "8081:80"
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost/"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  debezium:
+    image: quay.io/debezium/server:2.7
+    container_name: Debezium
+    depends_on:
+      postgres:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    volumes:
+      - ./.containers/debezium/data:/debezium/data
+    environment:
+      # Debezium configuration
+      - DEBEZIUM_SOURCE_CONNECTOR_CLASS=io.debezium.connector.postgresql.PostgresConnector
+      - DEBEZIUM_SOURCE_OFFSET_STORAGE_FILE_FILENAME=/debezium/data/offsets.dat
+      - DEBEZIUM_SOURCE_OFFSET_FLUSH_INTERVAL_MS=60000
+      - DEBEZIUM_SOURCE_TOMBSTONES_ON_DELETE=false
+      - QUARKUS_LOG_CONSOLE_JSON=false
+
+      # Transformations - unwrap and route
+      - DEBEZIUM_TRANSFORMS=unwrap,route
+      - DEBEZIUM_TRANSFORMS_UNWRAP_TYPE=io.debezium.transforms.ExtractNewRecordState
+      - DEBEZIUM_TRANSFORMS_UNWRAP_DROP_TOMBSTONES=false
+      - DEBEZIUM_TRANSFORMS_UNWRAP_DELETE_HANDLING_MODE=rewrite
+      - DEBEZIUM_TRANSFORMS_ROUTE_TYPE=org.apache.kafka.connect.transforms.RegexRouter
+      - DEBEZIUM_TRANSFORMS_ROUTE_REGEX=.*
+      - DEBEZIUM_TRANSFORMS_ROUTE_REPLACEMENT=product-updates
+
+      # PostgreSQL source configuration
+      - DEBEZIUM_SOURCE_PLUGIN_NAME=pgoutput
+      - DEBEZIUM_SOURCE_DATABASE_HOSTNAME=postgres
+      - DEBEZIUM_SOURCE_DATABASE_PORT=5432
+      - DEBEZIUM_SOURCE_DATABASE_USER=postgres
+      - DEBEZIUM_SOURCE_DATABASE_PASSWORD=surajdemo
+      - DEBEZIUM_SOURCE_DATABASE_DBNAME=debeziumdb
+      - DEBEZIUM_SOURCE_DECIMAL_HANDLING_MODE=double
+      - DEBEZIUM_SOURCE_SCHEMA_INCLUDE_LIST=public
+      - DEBEZIUM_SOURCE_TABLE_INCLUDE_LIST=public.Products
+      - DEBEZIUM_SOURCE_TOPIC_PREFIX=ecommerce
+
+      # Format configuration
+      - DEBEZIUM_FORMAT_KEY=json
+      - DEBEZIUM_FORMAT_VALUE=json
+      - DEBEZIUM_FORMAT_KEY_SCHEMAS_ENABLE=false
+      - DEBEZIUM_FORMAT_VALUE_SCHEMAS_ENABLE=false
+
+      # RabbitMQ sink configuration
+      - DEBEZIUM_SINK_TYPE=rabbitmq
+      - DEBEZIUM_SINK_RABBITMQ_CONNECTION_HOST=rabbitmq
+      - DEBEZIUM_SINK_RABBITMQ_CONNECTION_PORT=5672
+      - DEBEZIUM_SINK_RABBITMQ_CONNECTION_USERNAME=guest
+      - DEBEZIUM_SINK_RABBITMQ_CONNECTION_PASSWORD=guest
+      - DEBEZIUM_SINK_RABBITMQ_ROUTING_KEY=product-updates
+      - DEBEZIUM_SINK_RABBITMQ_EXCHANGE=product-updates
