@@ -150,7 +150,7 @@ This lets you inspect messages without consuming them!
 
 - [Debezium Documentation](https://debezium.io/documentation/)
 - [RabbitMQ Concepts](https://www.rabbitmq.com/tutorials/amqp-concepts)
-- [PostgreSQL CDC](https://wiki.postgresql.org/wiki/Replication,_Clustering,_and_Connection_Pooling)
+- [PostgreSQL CDC](https://debezium.io/documentation/reference/stable/connectors/postgresql.html)
 - [Change Data Capture Pattern](https://martinfowler.com/articles/patterns-of-distributed-systems/change-data-capture.html)
 
 ## 📖 Detailed RabbitMQ Exchange Guide
